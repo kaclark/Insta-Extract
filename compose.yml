@@ -1,0 +1,8 @@
+services:
+  insta-extract:
+    build: .
+    ports:
+      - "127.0.0.1:${INSTA_EXTRACT_PORT:-38420}:3000"
+    volumes:
+      - ./downloads:/app/downloads
+    restart: unless-stopped
