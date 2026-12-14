@@ -38,9 +38,28 @@
     .post-head a { color: #c8a8ff; text-decoration: none; font-size: .88rem; }
     .post-head a:hover { text-decoration: underline; }
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(225px, 1fr)); gap: 12px; }
-    .tile { overflow: hidden; border-radius: 13px; background: #1b1f29; border: 1px solid #303643; aspect-ratio: 1; display: grid; place-items: center; }
+    .tile { position: relative; overflow: hidden; border-radius: 13px; background: #1b1f29; border: 1px solid #303643; aspect-ratio: 1; display: grid; place-items: center; width: 100%; padding: 0; color: #eef0f4; cursor: zoom-in; }
+    .tile:hover { background: #252b37; border-color: #c8a8ff; }
     .tile img, .tile video { width: 100%; height: 100%; object-fit: contain; }
+    .play-badge { position: absolute; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: #101218cc; color: white; font-size: 1.5rem; padding-left: 3px; pointer-events: none; }
+    .viewer { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; padding: 0; border: 0; border-radius: 0; background: #050608; color: white; overflow: hidden; }
+    .viewer::backdrop { background: #050608; }
+    .viewer-shell { position: relative; width: 100%; height: 100%; background: #050608; }
+    .viewer-shell:fullscreen { width: 100vw; height: 100dvh; }
+    .viewer-top { position: absolute; top: 0; left: 0; right: 0; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 20px max(16px, env(safe-area-inset-left)); background: linear-gradient(#0009, transparent); }
+    .viewer-actions { display: flex; gap: 8px; }
+    .viewer-action, .viewer-nav { display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0 12px; border-radius: 999px; background: #1b1f29cc; color: white; font-size: 1.3rem; }
+    .viewer-action svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .viewer-action:hover, .viewer-nav:hover { background: #414a5a; }
+    .viewer-media { position: absolute; inset: 0; display: grid; place-items: center; touch-action: pan-y pinch-zoom; }
+    .viewer-media img, .viewer-media video { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
+    .viewer-media video { width: 100%; height: 100%; }
+    .viewer-nav { position: absolute; top: 50%; z-index: 2; transform: translateY(-50%); }
+    .viewer-prev { left: max(12px, env(safe-area-inset-left)); }
+    .viewer-next { right: max(12px, env(safe-area-inset-right)); }
+    .viewer-nav:disabled { opacity: .25; cursor: default; }
     .empty { color: #a2aab9; border: 1px dashed #414a5a; border-radius: 14px; padding: 36px; text-align: center; }
+    @media (max-width: 640px) { .viewer-nav { top: auto; bottom: max(20px, env(safe-area-inset-bottom)); transform: none; } .viewer-media { bottom: 64px; top: 60px; } }
   </style>
 </head>
 <body>
@@ -59,6 +78,14 @@
       </form>
     </div>
   </dialog>
+  <dialog id="viewer" class="viewer" aria-label="Media viewer">
+    <div id="viewer-shell" class="viewer-shell">
+      <div class="viewer-top"><span id="viewer-counter"></span><div class="viewer-actions"><button id="viewer-fullscreen" class="viewer-action" type="button" aria-label="Full screen" title="Full screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5"/></svg></button><button id="viewer-close" class="viewer-action" type="button" aria-label="Close" title="Close">&times;</button></div></div>
+      <button id="viewer-prev" class="viewer-nav viewer-prev" type="button" aria-label="Previous media">&#8249;</button>
+      <div id="viewer-media" class="viewer-media"></div>
+      <button id="viewer-next" class="viewer-nav viewer-next" type="button" aria-label="Next media">&#8250;</button>
+    </div>
+  </dialog>
   <script>
     const form = document.querySelector('#extract-form');
     const button = document.querySelector('#submit');
@@ -66,16 +93,90 @@
     const gallery = document.querySelector('#gallery');
     const modal = document.querySelector('#extract-modal');
     const openModal = document.querySelector('#open-modal');
+    const viewer = document.querySelector('#viewer');
+    const viewerShell = document.querySelector('#viewer-shell');
+    const viewerMedia = document.querySelector('#viewer-media');
+    const fullscreenButton = document.querySelector('#viewer-fullscreen');
+    let galleryItems = [];
+    let viewerIndex = 0;
     let lastState = 'idle';
 
     openModal.addEventListener('click', () => { modal.showModal(); document.querySelector('#links').focus(); });
     document.querySelector('#close-modal').addEventListener('click', () => modal.close());
     modal.addEventListener('click', event => { if (event.target === modal) modal.close(); });
 
+    function mediaUrl(file) {
+      return `/media/${encodeURIComponent(file.post)}/${encodeURIComponent(file.file)}`;
+    }
+
+    function renderViewer() {
+      const file = galleryItems[viewerIndex];
+      if (!file) { viewer.close(); return; }
+      viewerMedia.replaceChildren();
+      const media = document.createElement(file.type === 'video' ? 'video' : 'img');
+      media.src = mediaUrl(file);
+      if (file.type === 'video') {
+        media.controls = true;
+        media.playsInline = true;
+        media.preload = 'metadata';
+        if (file.poster) media.poster = `${media.src}.poster.jpg`;
+      } else media.alt = `Image from ${file.post}`;
+      viewerMedia.append(media);
+      document.querySelector('#viewer-counter').textContent = `${viewerIndex + 1} / ${galleryItems.length}`;
+      document.querySelector('#viewer-prev').disabled = viewerIndex === 0;
+      document.querySelector('#viewer-next').disabled = viewerIndex === galleryItems.length - 1;
+      fullscreenButton.hidden = !viewerShell.requestFullscreen && !(media.webkitEnterFullscreen);
+      if (file.type === 'video') media.play().catch(() => {});
+    }
+
+    function openViewer(index) {
+      viewerIndex = index;
+      viewer.showModal();
+      document.body.style.overflow = 'hidden';
+      renderViewer();
+    }
+
+    function moveViewer(step) {
+      const next = viewerIndex + step;
+      if (next >= 0 && next < galleryItems.length) { viewerIndex = next; renderViewer(); }
+    }
+
+    document.querySelector('#viewer-close').addEventListener('click', () => viewer.close());
+    document.querySelector('#viewer-prev').addEventListener('click', () => moveViewer(-1));
+    document.querySelector('#viewer-next').addEventListener('click', () => moveViewer(1));
+    viewer.addEventListener('close', () => {
+      viewerMedia.replaceChildren();
+      document.body.style.overflow = '';
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    });
+    fullscreenButton.addEventListener('click', async () => {
+      if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+      try { await viewerShell.requestFullscreen(); }
+      catch { viewerMedia.querySelector('video')?.webkitEnterFullscreen?.(); }
+    });
+    document.addEventListener('keydown', event => {
+      if (!viewer.open) return;
+      if (event.key === 'ArrowLeft') moveViewer(-1);
+      if (event.key === 'ArrowRight') moveViewer(1);
+    });
+    let touchStart = null;
+    viewerMedia.addEventListener('touchstart', event => {
+      if (event.touches.length === 1) touchStart = {x: event.touches[0].clientX, y: event.touches[0].clientY};
+      else touchStart = null;
+    }, {passive: true});
+    viewerMedia.addEventListener('touchend', event => {
+      if (!touchStart || event.changedTouches.length !== 1) return;
+      const dx = event.changedTouches[0].clientX - touchStart.x;
+      const dy = event.changedTouches[0].clientY - touchStart.y;
+      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.2) moveViewer(dx < 0 ? 1 : -1);
+      touchStart = null;
+    }, {passive: true});
+
     async function refreshGallery() {
       const response = await fetch('/api/media');
       if (!response.ok) throw new Error('Could not load saved media');
       const items = await response.json();
+      galleryItems = [];
       gallery.replaceChildren();
       if (!items.length) {
         const empty = document.createElement('div');
@@ -106,17 +207,34 @@
         grid.className = 'grid';
         files.sort((a, b) => a.file.localeCompare(b.file, undefined, {numeric: true}));
         for (const file of files) {
-          const tile = document.createElement('div');
+          const index = galleryItems.push(file) - 1;
+          const tile = document.createElement('button');
+          tile.type = 'button';
           tile.className = 'tile';
-          const media = document.createElement(file.type === 'video' ? 'video' : 'img');
-          media.src = `/media/${encodeURIComponent(post)}/${encodeURIComponent(file.file)}`;
+          tile.setAttribute('aria-label', `Open ${file.type} ${index + 1} of ${items.length}`);
+          const media = document.createElement(file.type === 'video' && !file.poster ? 'video' : 'img');
           if (file.type === 'video') {
-            media.controls = true;
-            media.preload = 'none';
-            if (file.poster) media.poster = `${media.src}.poster.jpg`;
+            if (file.poster) {
+              media.src = `${mediaUrl(file)}.poster.jpg`;
+              media.alt = `Video preview from ${post}`;
+              media.loading = 'lazy';
+            } else {
+              media.src = mediaUrl(file);
+              media.preload = 'metadata';
+              media.muted = true;
+              media.playsInline = true;
+            }
           }
-          else { media.loading = 'lazy'; media.alt = `Image from ${post}`; }
+          else { media.src = mediaUrl(file); media.alt = `Image from ${post}`; media.loading = 'lazy'; }
           tile.append(media);
+          if (file.type === 'video') {
+            const play = document.createElement('span');
+            play.className = 'play-badge';
+            play.setAttribute('aria-hidden', 'true');
+            play.textContent = '▶';
+            tile.append(play);
+          }
+          tile.addEventListener('click', () => openViewer(index));
           grid.append(tile);
         }
         section.append(head, grid);
